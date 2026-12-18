@@ -1108,7 +1108,7 @@ dependencies = [
 [[package]]
 name = "truco-engine"
 version = "0.1.0"
-source = "git+https://github.com/baixada-cards/truco-engine?rev=5e67d19a710c8396a44dc51e8fae14f12201a3d4#5e67d19a710c8396a44dc51e8fae14f12201a3d4"
+source = "git+https://github.com/baixada-cards/truco-engine?rev=5dc5f0f787b4b2bfa8959ffe0a554031010f6303#5dc5f0f787b4b2bfa8959ffe0a554031010f6303"
 dependencies = [
  "rand 0.8.7",
  "rayon",
@@ -1135,7 +1135,7 @@ dependencies = [
 [[package]]
 name = "truco-policy-format"
 version = "0.1.0"
-source = "git+https://github.com/baixada-cards/truco-solver?rev=903587d3d6279c66418cee50790ff049dcced793#903587d3d6279c66418cee50790ff049dcced793"
+source = "git+https://github.com/baixada-cards/truco-solver?rev=e78d0c82d49738005336f7e1f493340e2fae25b9#e78d0c82d49738005336f7e1f493340e2fae25b9"
 dependencies = [
  "ahash",
  "memmap2",

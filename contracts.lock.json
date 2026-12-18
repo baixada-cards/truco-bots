@@ -3,12 +3,12 @@
   "engine": {
     "package": "truco-engine",
     "repository": "https://github.com/baixada-cards/truco-engine",
-    "revision": "5e67d19a710c8396a44dc51e8fae14f12201a3d4"
+    "revision": "5dc5f0f787b4b2bfa8959ffe0a554031010f6303"
   },
   "policy_format": {
     "package": "truco-policy-format",
     "repository": "https://github.com/baixada-cards/truco-solver",
-    "revision": "903587d3d6279c66418cee50790ff049dcced793",
+    "revision": "e78d0c82d49738005336f7e1f493340e2fae25b9",
     "wire_format": "truco-policy-bot/v1",
     "binary_format": "TPB1"
   }
