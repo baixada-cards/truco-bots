@@ -1,4 +1,4 @@
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, time::Duration};
 
 use rand::{rngs::StdRng, SeedableRng};
 use reqwest::Client;
@@ -25,6 +25,9 @@ const OPENROUTER_CHAT_COMPLETIONS_URL: &str = "https://openrouter.ai/api/v1/chat
 const OPENROUTER_MODELS_URL: &str =
     "https://openrouter.ai/api/v1/models?supported_parameters=structured_outputs&sort=top-weekly";
 const OPENROUTER_DEFAULT_TITLE: &str = "Baixada Truco";
+// Leave time for service and browser processing within their request budgets.
+const MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
+const CHAT_TIMEOUT: Duration = Duration::from_secs(7);
 // Popularity-ordered OpenRouter catalogs are capped so the picker stays a curated
 // shortlist rather than the provider's full ~300-model list.
 const OPENROUTER_MODEL_LIMIT: usize = 25;
@@ -225,6 +228,23 @@ pub trait LlmTransport: Clone + Send + Sync + 'static {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, LlmProviderError>>;
 }
 
+async fn send_with_timeout<T: LlmTransport>(
+    transport: &T,
+    request: HttpRequest,
+    deadline: Duration,
+) -> Result<HttpResponse, LlmProviderError> {
+    // The transport reads the response body before returning, so the deadline
+    // covers connection setup, response headers, and the entire response body.
+    tokio::time::timeout(deadline, transport.send(request))
+        .await
+        .map_err(|_| {
+            LlmProviderError::Transport(format!(
+                "LLM provider request timed out after {}s",
+                deadline.as_secs()
+            ))
+        })?
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ReqwestTransport {
     client: Client,
@@ -302,15 +322,13 @@ impl LlmProviderBot<ReqwestTransport> {
 
     pub async fn fetch_catalogs() -> Vec<LlmProviderCatalog> {
         let transport = ReqwestTransport::new();
-        let mut catalogs = Vec::new();
-        for provider in [
+        let sources = [
             LlmProviderKind::OpenAi,
             LlmProviderKind::Anthropic,
             LlmProviderKind::OpenRouter,
-        ] {
-            catalogs.push(fetch_catalog(&transport, provider).await);
-        }
-        catalogs
+        ]
+        .map(CatalogSource::from_env);
+        fetch_catalogs(&transport, sources).await
     }
 
     /// Build a bot from a caller-supplied API key (bring your own key) instead
@@ -366,10 +384,12 @@ impl<T: LlmTransport> LlmProviderBot<T> {
     ) -> Result<BotDecision, LlmProviderError> {
         let turn = turn_for_match(game, player)?;
         let request = build_llm_request(&turn);
-        let raw = self
-            .transport
-            .send(build_provider_request(&self.config, &request))
-            .await?;
+        let raw = send_with_timeout(
+            &self.transport,
+            build_provider_request(&self.config, &request),
+            CHAT_TIMEOUT,
+        )
+        .await?;
         let content = extract_provider_content(self.config.kind, &raw.body)?;
         let response = parse_llm_response(&content)
             .map_err(|error| LlmProviderError::InvalidResponse(error.to_string()))?;
@@ -389,38 +409,68 @@ impl<T: LlmTransport> LlmProviderBot<T> {
     }
 }
 
+struct CatalogSource {
+    provider: LlmProviderKind,
+    default_model: Option<String>,
+    config: Result<ProviderConfig, LlmProviderError>,
+    fallback_models: Vec<LlmProviderModel>,
+}
+
+impl CatalogSource {
+    fn from_env(provider: LlmProviderKind) -> Self {
+        let default_model = std::env::var(provider.env_spec().model_var).ok();
+        let config = ProviderConfig::from_env(provider, default_model.clone());
+        Self {
+            provider,
+            default_model,
+            config,
+            fallback_models: fallback_models_from_env(provider),
+        }
+    }
+}
+
+async fn fetch_catalogs<T: LlmTransport>(
+    transport: &T,
+    [openai, anthropic, openrouter]: [CatalogSource; 3],
+) -> Vec<LlmProviderCatalog> {
+    let (openai, anthropic, openrouter) = tokio::join!(
+        fetch_catalog(transport, openai),
+        fetch_catalog(transport, anthropic),
+        fetch_catalog(transport, openrouter),
+    );
+    vec![openai, anthropic, openrouter]
+}
+
 async fn fetch_catalog<T: LlmTransport>(
     transport: &T,
-    provider: LlmProviderKind,
+    source: CatalogSource,
 ) -> LlmProviderCatalog {
-    let default_model = std::env::var(provider.env_spec().model_var).ok();
-
-    let config = match ProviderConfig::from_env(provider, default_model.clone()) {
+    let CatalogSource {
+        provider,
+        default_model,
+        config,
+        fallback_models,
+    } = source;
+    let config = match config {
         Ok(config) => config,
-        Err(LlmProviderError::MissingConfig(message)) => {
-            return LlmProviderCatalog {
-                provider,
-                enabled: false,
-                default_model,
-                models: fallback_models_from_env(provider),
-                note: Some(message),
-            }
-        }
         Err(error) => {
             return LlmProviderCatalog {
                 provider,
                 enabled: false,
                 default_model,
-                models: fallback_models_from_env(provider),
+                models: fallback_models,
                 note: Some(error.to_string()),
             }
         }
     };
 
-    let response = transport
-        .send(build_models_request(&config))
-        .await
-        .and_then(|response| extract_provider_models(provider, &response.body));
+    let response = send_with_timeout(
+        transport,
+        build_models_request(&config),
+        MODEL_DISCOVERY_TIMEOUT,
+    )
+    .await
+    .and_then(|response| extract_provider_models(provider, &response.body));
 
     match response {
         Ok(mut models) if !models.is_empty() => {
@@ -442,7 +492,7 @@ async fn fetch_catalog<T: LlmTransport>(
             provider,
             enabled: true,
             default_model: Some(config.model),
-            models: fallback_models_from_env(provider),
+            models: fallback_models,
             note: Some("Using environment-configured model options because provider model discovery was unavailable.".to_string()),
         },
     }
@@ -672,12 +722,21 @@ fn extract_provider_models(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_provider_request, extract_provider_content, extract_provider_models, BoxFuture,
-        HttpMethod, HttpRequest, HttpResponse, LlmProviderBot, LlmProviderCatalog,
-        LlmProviderError, LlmProviderKind, LlmTransport, ProviderConfig,
+        build_provider_request, extract_provider_content, extract_provider_models, fetch_catalog,
+        fetch_catalogs, provider_display_name, BoxFuture, CatalogSource, HttpMethod, HttpRequest,
+        HttpResponse, LlmProviderBot, LlmProviderCatalog, LlmProviderError, LlmProviderKind,
+        LlmProviderModel, LlmTransport, ProviderConfig, CHAT_TIMEOUT, MODEL_DISCOVERY_TIMEOUT,
     };
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::{
+        future::pending,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+    use tokio::{
+        sync::Barrier,
+        time::{sleep, Instant},
+    };
     use truco_engine::{Card, Hands, Match, Rank, Score, Suit, Turnup};
 
     #[derive(Clone)]
@@ -701,6 +760,166 @@ mod tests {
                 Ok(response)
             })
         }
+    }
+
+    #[derive(Clone)]
+    struct CatalogTransport {
+        all_started: Arc<Barrier>,
+    }
+
+    impl LlmTransport for CatalogTransport {
+        fn send(
+            &self,
+            request: HttpRequest,
+        ) -> BoxFuture<'_, Result<HttpResponse, LlmProviderError>> {
+            Box::pin(async move {
+                // No discovery can respond before all three are in flight.
+                self.all_started.wait().await;
+                if request.url.ends_with("OpenRouter") {
+                    return pending().await;
+                }
+                if request.url.ends_with("OpenAI") {
+                    sleep(Duration::from_millis(500)).await;
+                }
+                Ok(HttpResponse {
+                    body: json!({ "data": [{ "id": "discovered" }] }).to_string(),
+                })
+            })
+        }
+    }
+
+    #[derive(Clone)]
+    struct StalledTransport;
+
+    impl LlmTransport for StalledTransport {
+        fn send(
+            &self,
+            _request: HttpRequest,
+        ) -> BoxFuture<'_, Result<HttpResponse, LlmProviderError>> {
+            Box::pin(pending())
+        }
+    }
+
+    #[derive(Clone)]
+    struct ExhaustedTransport;
+
+    impl LlmTransport for ExhaustedTransport {
+        fn send(
+            &self,
+            _request: HttpRequest,
+        ) -> BoxFuture<'_, Result<HttpResponse, LlmProviderError>> {
+            Box::pin(async { Err(LlmProviderError::Exhausted("mock quota exhausted".into())) })
+        }
+    }
+
+    fn mock_config(kind: LlmProviderKind) -> ProviderConfig {
+        let name = provider_display_name(kind);
+        ProviderConfig {
+            kind,
+            model: format!("{name}-default"),
+            api_key: "test-key".to_string(),
+            chat_url: format!("mock://chat/{name}"),
+            models_url: format!("mock://models/{name}"),
+        }
+    }
+
+    fn mock_catalog_source(kind: LlmProviderKind) -> CatalogSource {
+        let config = mock_config(kind);
+        CatalogSource {
+            provider: kind,
+            default_model: Some(config.model.clone()),
+            fallback_models: vec![
+                LlmProviderModel {
+                    id: config.model.clone(),
+                },
+                LlmProviderModel {
+                    id: "fallback".into(),
+                },
+            ],
+            config: Ok(config),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn catalog_discovery_overlaps_requests_and_keeps_fallback_on_timeout() {
+        let transport = CatalogTransport {
+            all_started: Arc::new(Barrier::new(3)),
+        };
+        let providers = [
+            LlmProviderKind::OpenAi,
+            LlmProviderKind::Anthropic,
+            LlmProviderKind::OpenRouter,
+        ];
+        let started = Instant::now();
+        let catalogs = fetch_catalogs(&transport, providers.map(mock_catalog_source)).await;
+
+        assert_eq!(started.elapsed(), MODEL_DISCOVERY_TIMEOUT);
+        assert_eq!(catalogs.len(), providers.len());
+        for (catalog, provider) in catalogs.iter().zip(providers) {
+            assert_eq!(catalog.provider, provider);
+            assert!(catalog.enabled);
+            let default = mock_config(provider).model;
+            assert_eq!(catalog.default_model.as_deref(), Some(default.as_str()));
+            assert_eq!(catalog.models[0].id, default);
+        }
+        for catalog in &catalogs[..2] {
+            assert_eq!(catalog.models[1].id, "discovered");
+            assert!(catalog.note.is_none());
+        }
+        assert_eq!(catalogs[2].models[1].id, "fallback");
+        assert!(catalogs[2]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("discovery was unavailable"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn missing_catalog_config_still_returns_disabled_without_transport() {
+        let mut source = mock_catalog_source(LlmProviderKind::OpenAi);
+        source.config = Err(LlmProviderError::MissingConfig(
+            "mock missing config".into(),
+        ));
+        let started = Instant::now();
+        let catalog = fetch_catalog(&StalledTransport, source).await;
+
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert!(!catalog.enabled);
+        assert_eq!(catalog.default_model.as_deref(), Some("OpenAI-default"));
+        assert_eq!(catalog.models[1].id, "fallback");
+        assert_eq!(catalog.note.as_deref(), Some("mock missing config"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_chat_returns_transport_error_at_chat_deadline() {
+        let mut bot = LlmProviderBot::from_config(
+            StalledTransport,
+            mock_config(LlmProviderKind::OpenAi),
+            Some(9),
+        )
+        .unwrap();
+        let started = Instant::now();
+        let error = bot.choose_decision(&sample_match(), 0).await.unwrap_err();
+
+        assert_eq!(started.elapsed(), CHAT_TIMEOUT);
+        assert!(
+            matches!(error, LlmProviderError::Transport(message) if message.contains("timed out"))
+        );
+        assert!(bot.last_decision().is_none());
+    }
+
+    #[tokio::test]
+    async fn chat_preserves_provider_exhaustion_error() {
+        let mut bot = LlmProviderBot::from_config(
+            ExhaustedTransport,
+            mock_config(LlmProviderKind::OpenAi),
+            Some(9),
+        )
+        .unwrap();
+        let error = bot.choose_decision(&sample_match(), 0).await.unwrap_err();
+        assert!(
+            matches!(error, LlmProviderError::Exhausted(message) if message == "mock quota exhausted")
+        );
     }
 
     fn sample_match() -> Match {
