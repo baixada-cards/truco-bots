@@ -19,6 +19,18 @@ pub enum Persona {
     Helena,
 }
 
+impl Persona {
+    /// Player-facing names; serialized IDs remain stable across name changes.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Bento => "Augusto",
+            Self::Zeca => "Dante",
+            Self::Lucia => "Clara",
+            Self::Helena => "Helena",
+        }
+    }
+}
+
 /// Match-scoped evidence. Clients record each successful opposing action once,
 /// including the final action of a hand, and reset this when starting a match.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,8 +232,8 @@ pub fn choose_persona_decision<R: Rng>(
         .max_by(|(_, left), (_, right)| left.total_cmp(right))
         .ok_or(BotError::NoLegalActions)?;
     Ok(single_choice_decision(action.clone(), format!(
-        "{persona:?}: estimated best showdown win rate {:.0}%, score {own}-{other}, stake {stake}, opponent fold estimate {:.0}%.",
-        confidence * 100.0, fold_rate * 100.0,
+        "{}: estimated best showdown win rate {:.0}%, score {own}-{other}, stake {stake}, opponent fold estimate {:.0}%.",
+        persona.display_name(), confidence * 100.0, fold_rate * 100.0,
     )))
 }
 

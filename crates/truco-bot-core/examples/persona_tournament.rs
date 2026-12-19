@@ -149,15 +149,19 @@ fn main() {
                 }
             }
             println!(
-                "{:?} vs {:?}: {}-{}",
-                PERSONAS[left], PERSONAS[right], wins[0], wins[1]
+                "{} vs {}: {}-{}",
+                PERSONAS[left].display_name(),
+                PERSONAS[right].display_name(),
+                wins[0],
+                wins[1]
             );
         }
     }
     println!("Persona  wins/matches  raises/actions  early/raises  weak opening raises  folds/responses  hidden/plays");
     for (persona, count) in PERSONAS.iter().zip(stats) {
         println!(
-            "{persona:?}  {}/{}  {}/{}  {}/{}  {}  {}/{}  {}/{}",
+            "{}  {}/{}  {}/{}  {}/{}  {}  {}/{}  {}/{}",
+            persona.display_name(),
             count.wins,
             count.matches,
             count.raises,

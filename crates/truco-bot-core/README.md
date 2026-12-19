@@ -21,8 +21,8 @@ public plays and round outcomes. Every unknown opponent card is replaced before
 search; every hypothetical hand follows the authoritative engine’s play and
 scoring rules. The score evaluation accounts for points needed to finish a
 match, the cost of folding and accepting raises, and the likelihood of a fold.
-Bento values straightforward play and raises on stronger hands. Zeca applies
-more opening pressure, including bluffs. Lúcia conserves stronger cards and
+Augusto values straightforward play and raises on stronger hands. Dante applies
+more opening pressure, including bluffs. Clara conserves stronger cards and
 conceals tactical discards while favoring later raises. Helena adjusts both
 raise pressure and the evidence of an opponent’s raise as their observed actions
 accumulate. All four use the same tactical search and submit legal actions.
@@ -43,9 +43,9 @@ The following results cover 360 matches, with 180 appearances per persona.
 
 | Persona | Wins | Raises / actions | Early raises / raises | Weak opening raises | Hidden / card plays |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Bento | 91 | 648 / 2749 | 457 / 648 | 37 | 0 / 1548 |
-| Zeca | 72 | 754 / 2426 | 616 / 754 | 118 | 0 / 1244 |
-| Lúcia | 87 | 653 / 2677 | 258 / 653 | 18 | 173 / 1473 |
+| Augusto | 91 | 648 / 2749 | 457 / 648 | 37 | 0 / 1548 |
+| Dante | 72 | 754 / 2426 | 616 / 754 | 118 | 0 / 1244 |
+| Clara | 87 | 653 / 2677 | 258 / 653 | 18 | 173 / 1473 |
 | Helena | 110 | 621 / 3059 | 463 / 621 | 63 | 122 / 1614 |
 
 A weak opening raise is made with all three cards still in hand, no manilhas,
