@@ -8,6 +8,7 @@ use truco_engine::{
 
 pub mod heuristic;
 pub mod llm;
+pub mod persona;
 pub mod random;
 pub mod simple;
 pub use heuristic::{BotProfile, HeuristicBot};
@@ -15,6 +16,7 @@ pub use llm::{
     build_request as build_llm_request, build_turn_payload as build_llm_turn_payload,
     parse_llm_response, LlmBot, LlmBotError, LlmBotRequest, LlmBotResponse,
 };
+pub use persona::{choose_persona_decision, Persona, PersonaMemory};
 pub use random::UniformRandomBot;
 pub use simple::SimpleTrainerBot;
 
