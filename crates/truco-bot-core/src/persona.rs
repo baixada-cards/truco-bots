@@ -122,7 +122,8 @@ pub fn choose_persona_decision<R: Rng>(
             plays.push(action.clone());
         }
     }
-    let estimates = estimate_wins(turn, memory, persona, &plays, rng)?;
+    let exposed = pending.is_some() && hand.hand.is_empty();
+    let (estimates, allow_raise) = estimate_wins(turn, memory, persona, &plays, exposed, rng)?;
     let confidence = estimates.iter().copied().fold(0.0, f64::max);
     let win = |points: u8| match_equity(own.saturating_add(points), other);
     let lose = |points: u8| match_equity(own, other.saturating_add(points));
@@ -169,6 +170,9 @@ pub fn choose_persona_decision<R: Rng>(
             Action::Fold => lose(pending.map_or(stake, |raise| raise.previous_value)),
             Action::AcceptEleven => equity(confidence, 3),
             Action::FoldEleven => lose(1),
+            // With our last card on the table the opponent knows the outcome.
+            // Bluffing only drives away losing replies.
+            Action::Raise { .. } if !allow_raise => continue,
             Action::Raise { to } => {
                 // Fold equity and showdown equity both matter, including the previous
                 // stake secured on a fold. Avoid paying for a pointless escalation.
@@ -256,8 +260,9 @@ fn estimate_wins<R: Rng>(
     memory: &PersonaMemory,
     persona: Persona,
     plays: &[Action],
+    exposed: bool,
     rng: &mut R,
-) -> Result<Vec<f64>, BotError> {
+) -> Result<(Vec<f64>, bool), BotError> {
     let root = turn
         .match_state
         .current_hand
@@ -301,8 +306,21 @@ fn estimate_wins<R: Rng>(
         .collect();
     let mut wins = vec![0.0; plays.len().max(1)];
     let mut total = 0.0;
-    for _ in 0..SAMPLE_COUNT {
-        available.shuffle(rng);
+    // With only one reply left, put each possible card first exactly once.
+    // Earlier face-down discards need distinct placeholders but their identities
+    // cannot affect the result. Never infer certainty from a random sample.
+    let trials = if exposed {
+        available.len()
+    } else {
+        SAMPLE_COUNT
+    };
+    let mut allow_raise = true;
+    for _ in 0..trials {
+        if exposed {
+            available.rotate_left(1);
+        } else {
+            available.shuffle(rng);
+        }
         let mut faces = available.iter();
         let mut simulated = turn.match_state.clone();
         let simulated_hand = &mut simulated.current_hand.as_mut().expect("active hand").state;
@@ -366,6 +384,8 @@ fn estimate_wins<R: Rng>(
             game.apply_action_for_current_player(&accept)?;
             if showdown_win(&game, player)? {
                 wins[0] += weight;
+            } else if exposed {
+                allow_raise = false;
             }
         } else {
             for (index, play) in plays.iter().enumerate() {
@@ -378,7 +398,10 @@ fn estimate_wins<R: Rng>(
         }
         total += weight;
     }
-    Ok(wins.into_iter().map(|wins| wins / total).collect())
+    Ok((
+        wins.into_iter().map(|wins| wins / total).collect(),
+        allow_raise,
+    ))
 }
 
 /// Perfect-information search on each hypothetical deal, with future raises
