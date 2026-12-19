@@ -1002,7 +1002,7 @@ fn helena_bluffs_a_frequent_folder_but_not_a_caller() {
 }
 
 #[test]
-fn personas_do_not_fold_a_decided_showdown() {
+fn personas_accept_without_reraising_an_exposed_ace() {
     use rand::{rngs::StdRng, SeedableRng};
     use truco_bot_core::{choose_persona_decision, Persona, PersonaMemory};
     let turn = turn_for_match(&revealed_last_card_raise_match(), 1).unwrap();
@@ -1020,7 +1020,47 @@ fn personas_do_not_fold_a_decided_showdown() {
         )
         .unwrap()
         .action;
-        assert!(matches!(action, Action::AcceptRaise | Action::Raise { .. }));
+        assert_eq!(action, Action::AcceptRaise);
+    }
+}
+
+#[test]
+fn exposed_second_best_trump_needs_proof_before_reraising_to_nine() {
+    use rand::{rngs::StdRng, SeedableRng};
+    use truco_bot_core::{choose_persona_decision, Persona, PersonaMemory};
+    let mut turn = turn_for_match(&revealed_last_card_raise_match(), 1).unwrap();
+    assert!(turn.legal_actions.contains(&Action::Raise { to: 9 }));
+    // Ace turned up. Only the two of clubs beats the two of hearts.
+    for suit in [Suit::Hearts, Suit::Clubs] {
+        let state = &mut turn.match_state.current_hand.as_mut().unwrap().state;
+        let card = &mut state.current_round.plays[0].card;
+        card.rank = Rank::Two;
+        card.suit = suit;
+        let game = Match::from_state(turn.match_state.clone()).unwrap();
+        let position = turn_for_match(&game, 1).unwrap();
+        let mut raised = false;
+        for persona in [
+            Persona::Zeca,
+            Persona::Bento,
+            Persona::Helena,
+            Persona::Lucia,
+        ] {
+            for seed in 0..16 {
+                let action = choose_persona_decision(
+                    persona,
+                    &mut PersonaMemory::default(),
+                    &position,
+                    &mut StdRng::seed_from_u64(seed),
+                )
+                .unwrap()
+                .action;
+                if suit == Suit::Hearts {
+                    assert_eq!(action, Action::AcceptRaise, "{persona:?}, seed {seed}");
+                }
+                raised |= action == Action::Raise { to: 9 };
+            }
+        }
+        assert_eq!(raised, suit == Suit::Clubs);
     }
 }
 
