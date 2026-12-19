@@ -920,3 +920,167 @@ fn heuristic_bot_hides_only_when_face_up_cannot_win_the_current_round() {
         }
     );
 }
+
+#[test]
+fn persona_decision_is_invariant_to_unseen_faces_and_identifiers() {
+    use rand::{rngs::StdRng, SeedableRng};
+    use truco_bot_core::{choose_persona_decision, Persona, PersonaMemory};
+    let hands = sample_hands();
+    let original = opening_turn(hands.zero.to_vec(), hands.one.to_vec());
+    let mut changed = hands.one.to_vec();
+    changed[0].rank = Rank::Jack;
+    changed[0].id = "entirely-secret-other-id".into();
+    let alternative = opening_turn(hands.zero.to_vec(), changed);
+    for persona in [
+        Persona::Bento,
+        Persona::Zeca,
+        Persona::Lucia,
+        Persona::Helena,
+    ] {
+        let decide = |turn: &BotTurn| {
+            choose_persona_decision(
+                persona,
+                &mut PersonaMemory::default(),
+                turn,
+                &mut StdRng::seed_from_u64(99),
+            )
+            .unwrap()
+        };
+        assert_eq!(decide(&original), decide(&alternative));
+    }
+}
+
+#[test]
+fn persona_memory_roundtrips_public_actions() {
+    use truco_bot_core::PersonaMemory;
+    let mut model = PersonaMemory::default();
+    model.observe_human_action(&Action::Raise { to: 3 });
+    model.observe_human_action(&Action::Fold);
+    model.observe_human_action(&Action::AcceptRaise);
+    model.observe_human_action(&Action::PlayFaceDown {
+        card_id: "opaque".into(),
+    });
+    let stored = serde_json::to_string(&model).unwrap();
+    let restored: PersonaMemory = serde_json::from_str(&stored).unwrap();
+    assert_eq!(restored, model);
+    assert_eq!(
+        (
+            restored.raises,
+            restored.folds,
+            restored.accepts,
+            restored.face_down_plays
+        ),
+        (1, 1, 1, 1)
+    );
+    assert!(!stored.contains("opaque"));
+}
+
+#[test]
+fn helena_bluffs_a_frequent_folder_but_not_a_caller() {
+    use rand::{rngs::StdRng, SeedableRng};
+    use truco_bot_core::{choose_persona_decision, Persona, PersonaMemory};
+    let hands = sample_hands();
+    let turn = opening_turn(hands.zero.to_vec(), hands.one.to_vec());
+    let mut folder = PersonaMemory::default();
+    let mut caller = PersonaMemory::default();
+    for _ in 0..30 {
+        folder.observe_opponent_action(&Action::Fold);
+        caller.observe_opponent_action(&Action::AcceptRaise);
+    }
+    let choose = |model: &mut PersonaMemory| {
+        choose_persona_decision(
+            Persona::Helena,
+            model,
+            &turn,
+            &mut StdRng::seed_from_u64(19),
+        )
+        .unwrap()
+        .action
+    };
+    assert!(matches!(choose(&mut folder), Action::Raise { .. }));
+    assert!(matches!(choose(&mut caller), Action::PlayFaceUp { .. }));
+}
+
+#[test]
+fn personas_do_not_fold_a_decided_showdown() {
+    use rand::{rngs::StdRng, SeedableRng};
+    use truco_bot_core::{choose_persona_decision, Persona, PersonaMemory};
+    let turn = turn_for_match(&revealed_last_card_raise_match(), 1).unwrap();
+    for persona in [
+        Persona::Bento,
+        Persona::Zeca,
+        Persona::Lucia,
+        Persona::Helena,
+    ] {
+        let action = choose_persona_decision(
+            persona,
+            &mut PersonaMemory::default(),
+            &turn,
+            &mut StdRng::seed_from_u64(9),
+        )
+        .unwrap()
+        .action;
+        assert!(matches!(action, Action::AcceptRaise | Action::Raise { .. }));
+    }
+}
+
+#[test]
+fn persona_ignores_hidden_opponent_plays() {
+    use rand::{rngs::StdRng, SeedableRng};
+    use truco_bot_core::{choose_persona_decision, Persona, PersonaMemory};
+    let mut game = Match::new(1, Score { zero: 0, one: 0 }).unwrap();
+    game.start_hand(sample_turnup(), sample_hands()).unwrap();
+    for (player, action) in [
+        (
+            0,
+            Action::PlayFaceUp {
+                card_id: "p0c0".into(),
+            },
+        ),
+        (
+            1,
+            Action::PlayFaceUp {
+                card_id: "p1c0".into(),
+            },
+        ),
+        (
+            1,
+            Action::PlayFaceDown {
+                card_id: "p1c1".into(),
+            },
+        ),
+    ] {
+        game.apply_action(player, &action).unwrap();
+    }
+    let mut other_state = game.export_state();
+    let hidden = &mut other_state
+        .current_hand
+        .as_mut()
+        .unwrap()
+        .state
+        .current_round
+        .plays[0]
+        .card;
+    hidden.rank = Rank::Jack;
+    hidden.id = "unknown".into();
+    let altered_game = Match::from_state(other_state).unwrap();
+    let original = turn_for_match(&game, 0).unwrap();
+    let altered = turn_for_match(&altered_game, 0).unwrap();
+    for persona in [
+        Persona::Bento,
+        Persona::Zeca,
+        Persona::Lucia,
+        Persona::Helena,
+    ] {
+        let choose = |turn: &BotTurn| {
+            choose_persona_decision(
+                persona,
+                &mut PersonaMemory::default(),
+                turn,
+                &mut StdRng::seed_from_u64(55),
+            )
+            .unwrap()
+        };
+        assert_eq!(choose(&original), choose(&altered));
+    }
+}
