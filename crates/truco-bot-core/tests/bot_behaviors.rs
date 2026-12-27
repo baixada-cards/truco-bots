@@ -1124,3 +1124,59 @@ fn persona_ignores_hidden_opponent_plays() {
         assert_eq!(choose(&original), choose(&altered));
     }
 }
+
+#[test]
+fn clara_mixes_strong_leads_then_counters_the_first_bid() {
+    use rand::{rngs::StdRng, SeedableRng};
+    use truco_bot_core::{choose_persona_decision, Persona, PersonaMemory};
+
+    // A turned ace makes these the highest two manilhas. Leading the four
+    // lets the opponent raise while Clara still has both winners.
+    let mut hands = sample_hands();
+    hands.zero[0].rank = Rank::Two;
+    hands.zero[0].suit = Suit::Hearts;
+    hands.zero[1].rank = Rank::Two;
+    let mut game = Match::new(1, Score { zero: 0, one: 0 }).unwrap();
+    game.start_hand(sample_turnup(), hands.clone()).unwrap();
+    let decide = |game: &Match, seed| {
+        choose_persona_decision(
+            Persona::Lucia,
+            &mut PersonaMemory::default(),
+            &turn_for_match(game, 0).unwrap(),
+            &mut StdRng::seed_from_u64(seed),
+        )
+        .unwrap()
+        .action
+    };
+    let mut quiet = 0;
+    for seed in 0..64 {
+        match decide(&game, seed) {
+            Action::PlayFaceUp { card_id } => {
+                assert_eq!(card_id.as_ref(), "p0c2");
+                quiet += 1;
+            }
+            Action::Raise { to: 3 } => (),
+            other => panic!("unexpected opening {other:?}"),
+        }
+    }
+    assert!((36..64).contains(&quiet), "quiet openings: {quiet}");
+    game.apply_action_for_current_player(&Action::PlayFaceUp {
+        card_id: "p0c2".into(),
+    })
+    .unwrap();
+    game.apply_action_for_current_player(&Action::Raise { to: 3 })
+        .unwrap();
+    assert_eq!(decide(&game, 42), Action::Raise { to: 6 });
+
+    let mut close = Match::new(1, Score { zero: 9, one: 0 }).unwrap();
+    close.start_hand(sample_turnup(), hands).unwrap();
+    close
+        .apply_action_for_current_player(&Action::PlayFaceUp {
+            card_id: "p0c2".into(),
+        })
+        .unwrap();
+    close
+        .apply_action_for_current_player(&Action::Raise { to: 3 })
+        .unwrap();
+    assert_eq!(decide(&close, 42), Action::AcceptRaise);
+}

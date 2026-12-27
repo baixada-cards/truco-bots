@@ -203,7 +203,34 @@ pub fn choose_persona_decision<R: Rng>(
                             }
                         }
                         Persona::Lucia => {
-                            if confidence < 0.52 {
+                            // Leave room for Truco on a strong opening lead.
+                            // Keep some direct bids so a raise can still signal strength.
+                            let leading = public.current_round.plays.is_empty();
+                            if early
+                                && leading
+                                && pending.is_none()
+                                && stake == 1
+                                && confidence >= 0.70
+                                && rng.gen_bool(0.8)
+                            {
+                                continue;
+                            }
+                            // Only spring the trap on a first offer after our
+                            // lead. Calling preserves a later raise on closer hands.
+                            let invited = early
+                                && pending.is_some()
+                                && stake == 3
+                                && public
+                                    .current_round
+                                    .plays
+                                    .first()
+                                    .is_some_and(|play| play.player == turn.player);
+                            if invited {
+                                if confidence < 0.85 || own.saturating_add(stake) >= MATCH_TARGET {
+                                    continue;
+                                }
+                                0.12
+                            } else if confidence < 0.52 {
                                 -0.25
                             } else if early {
                                 -0.36
