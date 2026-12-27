@@ -22,8 +22,10 @@ search; every hypothetical hand follows the authoritative engine’s play and
 scoring rules. The score evaluation accounts for points needed to finish a
 match, the cost of folding and accepting raises, and the likelihood of a fold.
 Augusto values straightforward play and raises on stronger hands. Dante applies
-more opening pressure, including bluffs. Clara conserves stronger cards and
-conceals tactical discards while favoring later raises. Helena adjusts both
+more opening pressure, including bluffs. Clara conserves strong cards and
+usually leads quietly with a strong hand. When the opponent then calls
+Truco, she reserves immediate counters for very strong hands and skips
+the counter if accepting already plays for the match. Helena adjusts both
 raise pressure and the evidence of an opponent’s raise as their observed actions
 accumulate. All four use the same tactical search and submit legal actions.
 
@@ -40,6 +42,8 @@ cargo run --release -p truco-bot-core --example persona_tournament -- 30
 
 Every pairing plays 60 matches (30 deal sequences with both seat assignments).
 The following results cover 360 matches, with 180 appearances per persona.
+
+Historical sample before Clara’s trap adjustment
 
 | Persona | Wins | Raises / actions | Early raises / raises | Weak opening raises | Hidden / card plays |
 | --- | ---: | ---: | ---: | ---: | ---: |
